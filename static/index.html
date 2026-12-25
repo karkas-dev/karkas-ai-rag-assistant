@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Karkas AI RAG Assistant</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Onest:wght@400;500;600&family=Unbounded:wght@500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root { --bg:#0B0C0E; --bg2:#111317; --bg3:#181B20; --line:#22252B; --text:#EDEAE4; --muted:#A6A199; --dim:#6F6B65; --accent:#FF7A2F; --ink:#160A03; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:"Onest",system-ui,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; display:grid; grid-template-columns:300px 1fr; }
+    aside { background:var(--bg2); border-right:1px solid var(--line); padding:20px; display:flex; flex-direction:column; gap:16px; }
+    .brand { display:flex; align-items:center; gap:10px; padding-bottom:16px; border-bottom:1px solid var(--line); }
+    .mark { width:34px; height:34px; background:var(--accent); color:var(--ink); display:grid; place-items:center; font:600 14px "Unbounded",sans-serif; }
+    .brand h1 { font:500 14px "Unbounded",sans-serif; }
+    .kicker { font:500 11px "JetBrains Mono",monospace; letter-spacing:.1em; color:var(--accent); }
+    textarea, input { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); padding:10px 12px; font:inherit; font-size:13px; outline:none; }
+    textarea:focus, input:focus { border-color:var(--accent); }
+    .btn { background:var(--accent); color:var(--ink); border:0; padding:10px 16px; font-weight:600; font-size:13px; cursor:pointer; }
+    .btn:hover { background:var(--text); }
+    .chips { display:grid; gap:6px; margin-top:auto; }
+    .chip { background:var(--bg3); border:1px solid var(--line); color:var(--muted); padding:8px 10px; text-align:left; font-size:12px; cursor:pointer; }
+    .chip:hover { border-color:var(--accent); color:var(--text); }
+    main { display:flex; flex-direction:column; height:100vh; }
+    header { padding:18px 26px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; }
+    .badge { font:500 11px "JetBrains Mono",monospace; padding:5px 10px; border:1px solid var(--line); color:var(--muted); }
+    .chat { flex:1; overflow-y:auto; padding:26px; display:grid; gap:14px; align-content:start; }
+    .msg { max-width:760px; padding:16px 18px; border:1px solid var(--line); background:var(--bg2); line-height:1.55; }
+    .msg.user { margin-left:auto; background:var(--bg3); border-color:rgba(255,122,47,.4); }
+    .sources { margin-top:10px; padding-top:10px; border-top:1px solid var(--line); display:flex; flex-wrap:wrap; gap:6px; }
+    .src { font:500 10.5px "JetBrains Mono",monospace; padding:3px 7px; border:1px solid var(--line); color:var(--muted); }
+    form.composer { padding:18px 26px; border-top:1px solid var(--line); display:flex; gap:10px; background:var(--bg2); }
+    form.composer input { flex:1; padding:12px 14px; font-size:14px; }
+    @media (max-width:860px) { body { grid-template-columns:1fr; } aside { border-right:0; border-bottom:1px solid var(--line); } main { height:70vh; } }
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="brand"><div class="mark">K</div><div><h1>RAG Assistant</h1><div class="kicker">OBSIDIAN AI</div></div></div>
+    <div class="kicker">ДОБАВИТЬ В БАЗУ ЗНАНИЙ</div>
+    <input id="docSource" placeholder="notes.md" value="notes.md" />
+    <textarea id="docText" rows="5" placeholder="Вставьте текст документа или FAQ..."></textarea>
+    <button class="btn" id="addDocBtn">Индексировать фрагмент</button>
+    <div id="kbInfo" style="font:400 11.5px 'JetBrains Mono',monospace;color:var(--dim)"></div>
+    <div class="chips">
+      <div class="kicker">БЫСТРЫЕ ВОПРОСЫ</div>
+      <button class="chip">Сколько стоит лендинг и какие сроки?</button>
+      <button class="chip">Что входит в Telegram-бота?</button>
+      <button class="chip">Есть ли гарантия после запуска?</button>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <div><div class="kicker">AI / KNOWLEDGE BASE</div><strong>Чат с документами</strong></div>
+      <div class="badge" id="modeBadge">CHECKING...</div>
+    </header>
+    <div class="chat" id="chat">
+      <div class="msg">Задайте вопрос по базе знаний — я найду релевантные фрагменты (TF-IDF cosine RAG) и покажу источники с оценкой релевантности.</div>
+    </div>
+    <form class="composer" id="askForm">
+      <input id="q" placeholder="Спросите что угодно по базе знаний..." autocomplete="off" required />
+      <button class="btn" type="submit">Спросить →</button>
+    </form>
+  </main>
+  <script>
+    const chat = document.getElementById("chat");
+    async function loadHealth() {
+      const d = await (await fetch("/health")).json();
+      document.getElementById("kbInfo").textContent = `Фрагментов в индексе: ${d.chunks}`;
+      document.getElementById("modeBadge").textContent = d.llm_configured ? "MODE: LLM + RAG" : "MODE: LOCAL TF-IDF RAG";
+    }
+    function append(text, role, sources) {
+      const div = document.createElement("div");
+      div.className = "msg " + role;
+      div.textContent = text;
+      if (sources && sources.length) {
+        const s = document.createElement("div");
+        s.className = "sources";
+        s.innerHTML = sources.map(h => `<span class="src">${h.id} · ${h.score}</span>`).join("");
+        div.appendChild(s);
+      }
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+    }
+    document.getElementById("askForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const q = document.getElementById("q").value.trim();
+      if (!q) return;
+      document.getElementById("q").value = "";
+      append(q, "user");
+      const res = await (await fetch("/ask", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ question:q }) })).json();
+      append(res.answer, "bot", res.sources);
+    };
+    document.getElementById("addDocBtn").onclick = async () => {
+      const text = document.getElementById("docText").value.trim();
+      if (!text) return;
+      const source = document.getElementById("docSource").value.trim() || "custom.md";
+      await fetch("/documents", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({ source, text }) });
+      document.getElementById("docText").value = "";
+      loadHealth();
+    };
+    document.querySelectorAll(".chip").forEach(c => c.onclick = () => {
+      document.getElementById("q").value = c.textContent;
+      document.getElementById("askForm").requestSubmit();
+    });
+    loadHealth();
+  </script>
+</body>
+</html>
